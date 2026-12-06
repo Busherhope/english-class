@@ -413,12 +413,15 @@ def alumna_califs(user):
 
 
 def alumna_view(user):
-    t = st.tabs(["📖 Notas", "📝 Tareas"])
+    t = st.tabs(["📖 Notas", "📝 Tareas", "🧪 Exámenes", "📊 Calificaciones"])
     with t[0]:
         alumna_notas()
     with t[1]:
         alumna_tareas(user)
-
+    with t[2]:
+        alumna_examenes(user)
+    with t[3]:
+        alumna_califs(user)
 
 # ---------- Main ----------
 def main():

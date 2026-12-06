@@ -94,9 +94,46 @@ def login_view():
 
 # ---------- Paneles (los llenamos en los siguientes pasos) ----------
 def admin_view():
-    st.header("Panel del profesor")
-    st.info("En construcción.")
+   def admin_view():
+    t = st.tabs(["👩‍🎓 Alumnas", "📚 Clases"])
 
+    # Alumnas
+    with t[0]:
+        with st.form("nueva_alumna", clear_on_submit=True):
+            nombre = st.text_input("Nombre")
+            username = st.text_input("Usuario")
+            pw = st.text_input("Contraseña inicial", type="password")
+            if st.form_submit_button("Crear alumna"):
+                if nombre and username and len(pw) >= 6:
+                    try:
+                        q(
+                            "INSERT INTO usuarios (username,password_hash,nombre,rol) VALUES (%s,%s,%s,'alumna')",
+                            (username.strip().lower(), hash_pw(pw), nombre.strip()),
+                        )
+                        st.success("Alumna creada")
+                    except psycopg2.errors.UniqueViolation:
+                        st.error("Ese usuario ya existe")
+                else:
+                    st.warning("Completa todo (contraseña de mínimo 6 caracteres).")
+        filas = q("SELECT id, nombre, username FROM usuarios WHERE rol='alumna' ORDER BY id")
+        if filas:
+            st.dataframe(pd.DataFrame(filas), hide_index=True)
+
+    # Clases y notas
+    with t[1]:
+        with st.form("nueva_clase", clear_on_submit=True):
+            fecha = st.date_input("Fecha", date.today())
+            tema = st.text_input("Tema")
+            notas = st.text_area("Notas de estudio (acepta Markdown)", height=250)
+            if st.form_submit_button("Guardar clase") and tema:
+                q("INSERT INTO clases (fecha,tema,notas) VALUES (%s,%s,%s)", (fecha, tema, notas))
+                st.success("Clase guardada")
+        for c in q("SELECT * FROM clases ORDER BY fecha DESC, id DESC"):
+            with st.expander(f"{c['fecha']} · {c['tema']}"):
+                st.markdown(c["notas"] or "_Sin notas_")
+                if st.button("Eliminar (borra sus tareas)", key=f"delc{c['id']}"):
+                    q("DELETE FROM clases WHERE id=%s", (c["id"],))
+                    st.rerun()
 
 def alumna_view(user):
     st.header("Panel de la alumna")

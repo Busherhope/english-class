@@ -94,7 +94,7 @@ def login_view():
 
 # ---------- Paneles (los llenamos en los siguientes pasos) ----------
 def admin_view():
-    t = st.tabs(["👩‍🎓 Alumnas", "📚 Clases", "📝 Tareas", "✅ Revisar tareas"])
+    t = st.tabs(["👩‍🎓 Alumnas", "📚 Clases", "📝 Tareas", "✅ Revisar tareas", "🧪 Exámenes"])reas"])
 
     # Alumnas
     with t[0]:
@@ -190,6 +190,20 @@ def admin_view():
                     q("UPDATE entregas SET calificacion=%s, feedback=%s WHERE id=%s", (cal, fb, e["id"]))
                     st.rerun()
 
+
+
+
+    # Exámenes
+    with t[4]:
+        admin_examenes()
+
+
+
+
+
+
+
+
 def alumna_notas():
     clases = q("SELECT * FROM clases ORDER BY fecha DESC, id DESC")
     if not clases:
@@ -241,6 +255,161 @@ def alumna_tareas(user):
                         )
                         st.toast("Tarea entregada ✅")
                         st.rerun()
+
+def admin_examenes():
+    st.subheader("Nuevo examen")
+    with st.form("nuevo_examen"):
+        titulo = st.text_input("Título")
+        instr = st.text_area("Instrucciones", height=100)
+        raw = st.text_area("Preguntas (JSON)", height=250)
+        if st.form_submit_button("Guardar examen"):
+            try:
+                preguntas = json.loads(raw)
+                assert titulo and isinstance(preguntas, list) and preguntas
+                for p in preguntas:
+                    assert p["tipo"] in ("opcion", "completar", "abierta") and p["enunciado"]
+            except Exception:
+                st.error("Revisa el título y el JSON de preguntas.")
+            else:
+                q(
+                    "INSERT INTO examenes (titulo,instrucciones,preguntas) VALUES (%s,%s,%s)",
+                    (titulo, instr, Json(preguntas)),
+                )
+                st.success("Examen guardado (sin publicar)")
+
+    st.subheader("Mis exámenes")
+    for ex in q("SELECT id, titulo, publicado FROM examenes ORDER BY id DESC"):
+        c1, c2, c3 = st.columns([4, 1, 1])
+        c1.write(f"**{ex['titulo']}** — {'🟢 publicado' if ex['publicado'] else '⚪ borrador'}")
+        if c2.button("Ocultar" if ex["publicado"] else "Publicar", key=f"pub{ex['id']}"):
+            q("UPDATE examenes SET publicado=NOT publicado WHERE id=%s", (ex["id"],))
+            st.rerun()
+        if c3.button("Eliminar", key=f"dex{ex['id']}"):
+            q("DELETE FROM examenes WHERE id=%s", (ex["id"],))
+            st.rerun()
+
+    st.subheader("Intentos por revisar")
+    pend = q(
+        """SELECT i.id, i.respuestas, i.auto_score, i.puntos_max, u.nombre, x.titulo, x.preguntas
+           FROM intentos i
+           JOIN usuarios u ON u.id=i.alumna_id
+           JOIN examenes x ON x.id=i.examen_id
+           WHERE NOT i.revisado ORDER BY i.fecha"""
+    )
+    if not pend:
+        st.info("Nada pendiente.")
+    for i in pend:
+        with st.expander(f"{i['nombre']} · {i['titulo']}"):
+            abiertas_max = 0.0
+            for n, p in enumerate(i["preguntas"]):
+                if p["tipo"] == "abierta":
+                    abiertas_max += pts(p)
+                    st.markdown(f"**{n + 1}. {p['enunciado']}** ({pts(p):g} pts)")
+                    st.write(i["respuestas"].get(str(n)) or "_(vacía)_")
+            st.caption(f"Autocalificado: {float(i['auto_score']):g} / {float(i['puntos_max']):g}")
+            man = st.number_input(
+                f"Puntos de respuestas abiertas (máx {abiertas_max:g})",
+                0.0, abiertas_max, step=0.5, key=f"man{i['id']}",
+            )
+            fb = st.text_area("Retroalimentación", key=f"fbi{i['id']}")
+            if st.button("Guardar revisión", key=f"rev{i['id']}"):
+                q(
+                    "UPDATE intentos SET manual_score=%s, feedback=%s, revisado=true WHERE id=%s",
+                    (man, fb, i["id"]),
+                )
+                st.rerun()
+
+
+def mostrar_resultado(ex, intento):
+    if not intento["revisado"]:
+        st.info("Tu examen fue enviado y está en revisión.")
+        return
+    total = float(intento["auto_score"]) + float(intento["manual_score"])
+    st.success(f"Calificación: {total:g} / {float(intento['puntos_max']):g}")
+    if intento["feedback"]:
+        st.info(intento["feedback"])
+    st.markdown("**Revisión de respuestas**")
+    for n, p in enumerate(ex["preguntas"]):
+        mia = intento["respuestas"].get(str(n)) or "(sin respuesta)"
+        if p["tipo"] == "abierta":
+            st.write(f"{n + 1}. ✍️ {p['enunciado']}")
+        else:
+            validas = [norm(x) for x in str(p["respuesta"]).split("|")]
+            ok = norm(mia) in validas
+            st.write(f"{n + 1}. {'✅' if ok else '❌'} {p['enunciado']} → tu respuesta: **{mia}**")
+            if not ok:
+                st.caption(f"Respuesta correcta: {str(p['respuesta']).split('|')[0]}")
+
+
+def alumna_examenes(user):
+    exs = q("SELECT * FROM examenes WHERE publicado ORDER BY id DESC")
+    if not exs:
+        st.info("No hay exámenes disponibles.")
+    for ex in exs:
+        intento = q(
+            "SELECT * FROM intentos WHERE examen_id=%s AND alumna_id=%s",
+            (ex["id"], user["id"]), one=True,
+        )
+        with st.expander(f"{'✅' if intento else '🧪'} {ex['titulo']}", expanded=not intento):
+            if intento:
+                mostrar_resultado(ex, intento)
+                continue
+            st.write(ex["instrucciones"])
+            with st.form(f"ex{ex['id']}"):
+                resp = {}
+                for i, p in enumerate(ex["preguntas"]):
+                    if p.get("encabezado"):
+                        st.subheader(p["encabezado"])
+                    if p.get("contexto"):
+                        st.info(p["contexto"])
+                    st.markdown(f"**{i + 1}. {p['enunciado']}**")
+                    k = f"ex{ex['id']}_{i}"
+                    if p["tipo"] == "opcion":
+                        resp[str(i)] = st.radio(
+                            "r", p["opciones"], index=None, key=k, label_visibility="collapsed"
+                        )
+                    elif p["tipo"] == "completar":
+                        resp[str(i)] = st.text_input("r", key=k, label_visibility="collapsed")
+                    else:
+                        resp[str(i)] = st.text_area("r", key=k, label_visibility="collapsed")
+                if st.form_submit_button("Enviar examen"):
+                    auto = corregir(ex["preguntas"], resp)
+                    total = sum(pts(p) for p in ex["preguntas"])
+                    manual_max = sum(pts(p) for p in ex["preguntas"] if p["tipo"] == "abierta")
+                    q(
+                        """INSERT INTO intentos (examen_id, alumna_id, respuestas, auto_score, puntos_max, revisado)
+                           VALUES (%s,%s,%s,%s,%s,%s)""",
+                        (ex["id"], user["id"], Json(resp), auto, total, manual_max == 0),
+                    )
+                    st.rerun()
+
+
+def alumna_califs(user):
+    filas = []
+    for r in q(
+        """SELECT t.titulo, t.puntos_max, e.calificacion, e.feedback
+           FROM entregas e JOIN tareas t ON t.id=e.tarea_id
+           WHERE e.alumna_id=%s AND e.calificacion IS NOT NULL""",
+        (user["id"],),
+    ):
+        filas.append({"Tipo": "Tarea", "Nombre": r["titulo"], "Puntos": float(r["calificacion"]),
+                      "Máximo": float(r["puntos_max"]), "Comentarios": r["feedback"] or ""})
+    for r in q(
+        """SELECT x.titulo, i.auto_score, i.manual_score, i.puntos_max, i.feedback
+           FROM intentos i JOIN examenes x ON x.id=i.examen_id
+           WHERE i.alumna_id=%s AND i.revisado""",
+        (user["id"],),
+    ):
+        filas.append({"Tipo": "Examen", "Nombre": r["titulo"],
+                      "Puntos": float(r["auto_score"]) + float(r["manual_score"]),
+                      "Máximo": float(r["puntos_max"]), "Comentarios": r["feedback"] or ""})
+    if not filas:
+        st.info("Todavía no tienes calificaciones.")
+        return
+    df = pd.DataFrame(filas)
+    df["%"] = (df["Puntos"] / df["Máximo"] * 100).round(0)
+    st.metric("Promedio general", f"{df['%'].mean():.0f}%")
+    st.dataframe(df, hide_index=True)
 
 
 def alumna_view(user):

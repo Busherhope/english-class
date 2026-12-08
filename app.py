@@ -348,28 +348,62 @@ def setup_view():
                 else:
                     st.warning("Completa todo (contraseña de al menos 8 caracteres).")
 
-
 def login_view():
     st.markdown(
         '<div class="login-hero"><div class="logo">📘</div><h1>English Class</h1>'
-        "<p>Welcome to your class account center!</p></div>",
+        "<p>Tu espacio para aprender inglés</p></div>",
         unsafe_allow_html=True,
     )
     _, c, _ = st.columns([1, 1.2, 1])
     with c:
-        with st.form("login"):
-            u = st.text_input("Usuario")
-            p = st.text_input("Contraseña", type="password")
-            ok = st.form_submit_button("Entrar")
-        if ok:
-            user = q("SELECT * FROM usuarios WHERE username=%s", (u.strip().lower(),), one=True)
-            if user and bcrypt.checkpw(p.encode(), user["password_hash"].encode()):
-                user = dict(user)
-                user.pop("password_hash")
-                st.session_state.user = user
-                st.rerun()
-            else:
-                st.error("Usuario o contraseña incorrectos")
+        t1, t2 = st.tabs(["Entrar", "Crear cuenta"])
+
+        with t1:
+            with st.form("login"):
+                u = st.text_input("Usuario")
+                p = st.text_input("Contraseña", type="password")
+                ok = st.form_submit_button("Entrar")
+            if ok:
+                user = q("SELECT * FROM usuarios WHERE username=%s", (u.strip().lower(),), one=True)
+                if user and bcrypt.checkpw(p.encode(), user["password_hash"].encode()):
+                    user = dict(user)
+                    user.pop("password_hash")
+                    st.session_state.user = user
+                    st.rerun()
+                else:
+                    st.error("Usuario o contraseña incorrectos")
+
+        with t2:
+            with st.form("registro"):
+                nombre = st.text_input("Tu nombre")
+                username = st.text_input("Elige un usuario (sin espacios)")
+                pw = st.text_input("Contraseña (mínimo 6 caracteres)", type="password")
+                pw2 = st.text_input("Repite la contraseña", type="password")
+                codigo = st.text_input("Código de invitación")
+                reg = st.form_submit_button("Crear cuenta")
+            if reg:
+                esperado = str(st.secrets.get("CODIGO_INVITACION", ""))
+                if not esperado:
+                    st.error("El registro no está habilitado.")
+                elif codigo.strip() != esperado:
+                    st.error("Código de invitación incorrecto.")
+                elif not nombre.strip() or not username.strip():
+                    st.warning("Completa tu nombre y tu usuario.")
+                elif " " in username.strip():
+                    st.warning("El usuario no puede tener espacios.")
+                elif len(pw) < 6:
+                    st.warning("La contraseña debe tener al menos 6 caracteres.")
+                elif pw != pw2:
+                    st.error("Las contraseñas no coinciden.")
+                else:
+                    try:
+                        q(
+                            "INSERT INTO usuarios (username,password_hash,nombre,rol) VALUES (%s,%s,%s,'alumna')",
+                            (username.strip().lower(), hash_pw(pw), nombre.strip()),
+                        )
+                        st.success("Cuenta creada. Ya puedes entrar desde la pestaña «Entrar».")
+                    except psycopg2.errors.UniqueViolation:
+                        st.error("Ese usuario ya existe, elige otro.")
 
 
 # ---------- Páginas del profesor ----------

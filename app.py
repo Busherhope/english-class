@@ -352,7 +352,7 @@ def setup_view():
 def login_view():
     st.markdown(
         '<div class="login-hero"><div class="logo">📘</div><h1>English Class</h1>'
-        "<p>Tu espacio para aprender inglés</p></div>",
+        "<p>Welcome to your class account center!</p></div>",
         unsafe_allow_html=True,
     )
     _, c, _ = st.columns([1, 1.2, 1])
